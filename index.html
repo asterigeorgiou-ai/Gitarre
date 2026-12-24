@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gitarren-Hausaufgaben</title>
+<meta name="claude:search" content="Ein Video-Kompressor für Unterrichtsvideos am Handy. Man wählt ein Video, kürzt Anfang und Ende, verkleinert es und speichert oder teilt die MP4-Datei.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#eef1f0;--ink:#182422;--soft:#566461;--line:#b9c4c1;--accent:#1f6f63;--on:#fff}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#14201e;--ink:#e8efed;--soft:#9fb0ac;--line:#3b4d49;--accent:#6fcdb9;--on:#10201d}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#14201e;--ink:#e8efed;--soft:#9fb0ac;--line:#3b4d49;--accent:#6fcdb9;--on:#10201d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif}
+main{max-width:30rem;margin:auto;padding:1.25rem}
+h1{font:600 1.7rem/1.2 Georgia,serif;margin:0 0 .5rem;padding-bottom:.9rem;border-bottom:6px double var(--line)}
+video{width:100%;max-height:50vh;background:#000;border-radius:6px}
+label{display:block;margin:1rem 0 .25rem}
+input,select{width:100%;accent-color:var(--accent);font:inherit;color:var(--ink);background:var(--bg)}
+input[type=file],select{padding:.6rem;border:1px solid var(--line);border-radius:6px}
+button{width:100%;margin-top:.75rem;padding:.85rem;font:600 1rem system-ui;background:var(--accent);color:var(--on);border:0;border-radius:6px}
+button.alt{background:none;color:var(--accent);border:2px solid var(--accent)}
+button:disabled{opacity:.5}
+.wrap{position:relative;overflow:hidden}.wrap video{display:block;max-height:none}#ov{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}.fx{margin-top:1rem}.fx>*{margin-top:.4rem}#cap{position:absolute;left:5%;right:5%;bottom:18%;text-align:center;pointer-events:none}#cap span{background:#000b;color:#fff;padding:.1em .4em}
+.row{display:grid;grid-template-columns:1fr 1fr auto;gap:.4rem;margin-top:.75rem}.row input,.row button{margin:0;width:100%;padding:.4rem;border:1px solid var(--line);border-radius:6px}.row .t{grid-column:1/-1}
+progress{width:100%;margin-top:1rem;accent-color:var(--accent)}
+p{color:var(--soft)}[hidden]{display:none}
+</style></head><body><main>
+<h1>Gitarren-Hausaufgaben</h1>
+<label for="file">Unterrichtsvideo wählen</label>
+<input type="file" id="file" accept="video/*">
+<section id="edit" hidden>
+<div class="wrap"><video id="v" controls playsinline></video><canvas id="ov"></canvas></div>
+<label for="a">Anfang: <b id="at"></b></label><input type="range" id="a" min="0" step="0.1">
+<label for="b">Ende: <b id="bt"></b></label><input type="range" id="b" min="0" step="0.1">
+<label for="q">Qualität</label>
+<select id="q"><option value="720,2000000">Gut (720p)</option><option value="1080,4000000">Sehr gut (1080p)</option><option value="480,900000">Klein (480p)</option></select>
+<p id="est"></p>
+<button id="auto" class="alt" hidden>Untertitel automatisch erstellen</button>
+<button id="add" class="alt">Untertitel an dieser Stelle schreiben</button>
+<p id="hint" hidden>Zahlen: Start und Ende in Sekunden.</p>
+<div id="subs"></div>
+<div class="fx"><label for="kind">Einblendung</label>
+<select id="kind"><option value="chord">Akkorddiagramm</option><option value="title">Titel</option><option value="zoom">Zoom</option></select>
+<select id="chord" aria-label="Akkord"></select>
+<input id="title" hidden placeholder="Übung 1: Von G nach C" aria-label="Titeltext">
+<select id="pos" hidden aria-label="Zoom-Bereich"><option value=".5,.5">Mitte</option><option value="0,.5">Links</option><option value="1,.5">Rechts</option><option value=".5,0">Oben</option><option value=".5,1">Unten</option></select>
+<button id="addfx" class="alt">An dieser Stelle einfügen</button></div>
+<button id="suggest">Einblendungen automatisch setzen</button>
+<div id="fxs"></div>
+<button id="go">Video verkleinern</button>
+</section>
+<progress id="pr" max="1" hidden></progress>
+<p id="msg" role="status"></p>
+<section id="done" hidden>
+<button id="share">Teilen (z. B. an Drive)</button>
+<button id="save" class="alt">Auf dem Handy speichern</button>
+</section>
+</main>
+<script type="module">
+const $=id=>document.getElementById(id);
+const v=$('v'),a=$('a'),b=$('b'),say=t=>$('msg').textContent=t;
+let file,out,url,busy=false,subs=[];
+const at=t=>subs.find(x=>t>=x.s&&t<x.e&&x.text)?.text||'';
+let fx=[];
+const CHORDS={C:'x32010',D:'xx0232',Dm:'xx0231',E:'022100',Em:'022000',F:'133211',G:'320003',A:'x02220',Am:'x02210',H7:'x21202'};
+for(const n in CHORDS)$('chord').add(new Option(n,n));
+$('kind').onchange=()=>{const k=$('kind').value;$('chord').hidden=k!=='chord';$('title').hidden=k!=='title';$('pos').hidden=k!=='zoom'};
+const active=(k,t)=>fx.find(x=>x.k===k&&t>=x.s&&t<x.e);
+const ease=(x,t)=>Math.max(0,Math.min(1,(t-x.s)/.4,(x.e-t)/.4));
+function box(g,text,y,f,w){
+  const lines=[''];
+  for(const word of text.split(/\s+/)){const i=lines.length-1,next=(lines[i]+' '+word).trim();
+    if(lines[i]&&g.measureText(next).width>w*.86)lines.push(word);else lines[i]=next}
+  lines.forEach((l,i)=>{const ly=y+i*f*1.35,tw=g.measureText(l).width;
+    g.fillStyle='#000b';g.fillRect(w/2-tw/2-f*.3,ly-f*.68,tw+f*.6,f*1.36);g.fillStyle='#fff';g.fillText(l,w/2,ly)});
+}
+function chordCard(g,name,w,h,alpha){
+  const u=Math.min(w,h)*.045,cw=u*7,ch=u*8.6,x=w-cw-u,y=h*.16;
+  g.save();g.globalAlpha=alpha;g.translate(x+(1-alpha)*u*3,y);
+  g.fillStyle='#fff';g.fillRect(0,0,cw,ch);g.fillStyle=g.strokeStyle='#111';g.lineWidth=u*.08;
+  g.font=`700 ${u*1.3}px system-ui`;g.fillText(name,cw/2,u);
+  for(let i=0;i<6;i++){g.beginPath();g.moveTo(u+i*u,u*3);g.lineTo(u+i*u,u*7.8);g.stroke()}
+  for(let j=0;j<5;j++){g.beginPath();g.moveTo(u,u*3+j*u*1.2);g.lineTo(u*6,u*3+j*u*1.2);g.stroke()}
+  g.fillRect(u,u*2.85,u*5,u*.25);g.font=`${u*.8}px system-ui`;
+  [...CHORDS[name]].forEach((c,i)=>{const sx=u+i*u;
+    if(c==='x'||c==='0')g.fillText(c==='x'?'×':'○',sx,u*2.3);
+    else{g.beginPath();g.arc(sx,u*3+(c-.5)*u*1.2,u*.36,0,7);g.fill()}});
+  g.restore();
+}
+function paint(g,w,h,t){
+  g.textAlign='center';g.textBaseline='middle';
+  const c=active('chord',t),ti=active('title',t),text=at(t);
+  if(c)chordCard(g,c.v,w,h,ease(c,t));
+  const f=Math.round(Math.min(w,h)*.055);g.font=`600 ${f}px system-ui,sans-serif`;
+  if(ti){g.save();g.globalAlpha=ease(ti,t);box(g,ti.v,h*.07,f,w);g.restore()}
+  if(text)box(g,text,h*.8,f,w);
+}
+function zoom(t){const x=active('zoom',t);if(!x)return{z:1,px:.5,py:.5};const[px,py]=x.v.split(',').map(Number);return{z:1+.8*ease(x,t),px,py}}
+function show(){
+  const o=$('ov'),t=v.currentTime,{z,px,py}=zoom(t);
+  o.width=v.videoWidth;o.height=v.videoHeight;
+  if(o.width)paint(o.getContext('2d'),o.width,o.height,t);
+  v.style.transformOrigin=`${px*100}% ${py*100}%`;v.style.transform=`scale(${z})`;
+}
+function tick(){show();if(!v.paused)requestAnimationFrame(tick)}
+v.onplay=tick;v.onseeked=show;v.onloadeddata=show;
+function fxList(){
+  $('fxs').textContent='';
+  fx.sort((x,y)=>x.s-y.s).forEach(x=>{
+    const row=document.createElement('div');row.className='row';
+    const name=document.createElement('span');name.className='t';
+    name.textContent={chord:'Akkord '+x.v,title:'Titel: '+x.v,zoom:'Zoom'}[x.k];row.append(name);
+    for(const[k,label]of[['s','Start in Sekunden'],['e','Ende in Sekunden']]){
+      const i=document.createElement('input');i.type='number';i.step='0.1';i.value=x[k];i.setAttribute('aria-label',label);
+      i.oninput=()=>{x[k]=+i.value;$('done').hidden=true;show()};row.append(i)}
+    const del=document.createElement('button');del.textContent='✕';del.setAttribute('aria-label','Einblendung löschen');
+    del.onclick=()=>{if(busy)return;fx.splice(fx.indexOf(x),1);$('done').hidden=true;fxList();show()};row.append(del);
+    $('fxs').append(row);
+  });
+}
+/*rules*/
+function suggest(subs){
+  const out=[];
+  for(const x of subs){
+    const add=(k,v,i,len)=>{
+      const s=Math.round((x.s+(x.e-x.s)*i/x.text.length)*10)/10;
+      const last=out.filter(o=>o.k===k).pop();
+      if(last&&last.v===v&&s<last.e+2){last.e=s+len;return}
+      if(last&&last.e>s)last.e=s;
+      out.push({k,v,s,e:s+len,auto:true});
+    };
+    const chord=(n,moll,i)=>{n=n.toUpperCase();const name=n==='H'&&!moll?'H7':n+(moll?'m':'');if(name in CHORDS&&(n!=='H'||!moll))add('chord',name,i,3)};
+    const re=/(?<![\p{L}\d])(?:([a-h])[\s-]?(dur|moll)(?!\p{L})|(?:akkord|griff|von|nach|zum|auf)\s+(?:(?:dem|den|einem|einen)\s+)?([A-H])(m|7)?(?![\p{L}\d-]))/giu;
+    for(const m of x.text.matchAll(re)){
+      if(m[1]){if(!(m[1].toUpperCase()==='H'&&m[2].toLowerCase()==='dur'))chord(m[1],m[2].toLowerCase()==='moll',m.index)}
+      else if(m[3]===m[3].toUpperCase())chord(m[3],m[4]==='m',m.index);
+    }
+    const u=x.text.match(/übung\s*(\d+|eins|zwei|drei|vier)?(?!\p{L})/iu);
+    if(u)add('title','Übung'+(u[1]?' '+u[1]:''),u.index,3);
+    const l=x.text.search(/greifhand|linken? hand|griffbrett/i),rr=x.text.search(/schlaghand|rechten? hand|anschlag/i);
+    if(l>=0)add('zoom','1,.5',l,4);else if(rr>=0)add('zoom','.5,.5',rr,4);
+  }
+  return out;
+}
+/*end*/
+function autoFx(){
+  const found=suggest(subs.filter(x=>x.text));
+  fx=fx.filter(x=>!x.auto).concat(found);$('done').hidden=true;fxList();show();
+  say(found.length?`${found.length} Einblendungen gesetzt. Bitte in der Vorschau prüfen.`:'Keine Stichwörter in den Untertiteln gefunden.');
+}
+$('suggest').onclick=()=>subs.some(x=>x.text)?autoFx():say('Dafür braucht es zuerst Untertitel.');
+$('addfx').onclick=()=>{
+  const k=$('kind').value,val=k==='chord'?$('chord').value:k==='title'?$('title').value.trim():$('pos').value;
+  if(!val)return say('Schreib zuerst den Titeltext.');
+  v.pause();const s=Math.round(v.currentTime*10)/10;
+  fx.push({k,v:val,s,e:Math.round((s+4)*10)/10});$('done').hidden=true;say('');fxList();show();
+};
+function list(){
+  $('subs').textContent='';$('hint').hidden=!subs.length;
+  subs.sort((x,y)=>x.s-y.s).forEach(x=>{
+    const row=document.createElement('div');row.className='row';
+    const field=(k,type,label)=>{const i=document.createElement('input');i.type=type;i.step='0.1';i.value=x[k];i.setAttribute('aria-label',label);
+      i.oninput=()=>{x[k]=type==='number'?+i.value:i.value;$('done').hidden=true;show()};row.append(i);return i};
+    field('s','number','Start in Sekunden');field('e','number','Ende in Sekunden');
+    const del=document.createElement('button');del.textContent='✕';del.setAttribute('aria-label','Untertitel löschen');
+    del.onclick=()=>{if(busy)return;subs.splice(subs.indexOf(x),1);$('done').hidden=true;list();show()};row.append(del);
+    field('text','text','Untertiteltext').className='t';
+    $('subs').append(row);
+  });
+}
+$('add').onclick=()=>{v.pause();const s=Math.round(v.currentTime*10)/10;subs.push({s,e:Math.round((s+3)*10)/10,text:''});list()};
+$('auto').hidden=!!window.claude;
+$('auto').onclick=async()=>{
+  lock(true);$('pr').removeAttribute('value');say('Sprachmodell wird geladen. Beim ersten Mal dauert das.');
+  let ctx;
+  try{
+    const {pipeline}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1');
+    const asr=await pipeline('automatic-speech-recognition','onnx-community/whisper-base',{dtype:'q8'});
+    say('Sprache wird erkannt …');
+    ctx=new AudioContext({sampleRate:16000});
+    const audio=await ctx.decodeAudioData(await file.arrayBuffer());
+    const from=+a.value;
+    const pcm=audio.getChannelData(0).slice(from*16000,+b.value*16000);
+    const res=await asr(pcm,{language:'german',task:'transcribe',return_timestamps:true,chunk_length_s:30,stride_length_s:5});
+    subs=res.chunks.map(c=>({s:+(from+c.timestamp[0]).toFixed(1),e:+(from+(c.timestamp[1]??c.timestamp[0]+3)).toFixed(1),text:c.text.trim()})).filter(x=>x.text);
+    list();$('done').hidden=true;autoFx();say('Untertitel und Einblendungen sind gesetzt. Bitte prüfe beides.');
+  }catch(e){say('Die Spracherkennung hat nicht geklappt. '+e.message)}
+  finally{ctx?.close();lock(false)}
+};
+function burner(start){
+  let canvas,g;
+  return sample=>{
+    const w=sample.displayWidth,h=sample.displayHeight,t=sample.timestamp+start,{z,px,py}=zoom(t);
+    if(!canvas){canvas=new OffscreenCanvas(w,h);g=canvas.getContext('2d')}
+    sample.draw(g,0,0,w,h);
+    if(z>1)g.drawImage(canvas,px*(w-w/z),py*(h-h/z),w/z,h/z,0,0,w,h);
+    paint(g,w,h,t);
+    return canvas;
+  };
+}
+const time=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+const mb=n=>(n/1e6).toFixed(1).replace('.',',')+' MB';
+let downloads=null;
+window.claude?.use('downloads').then(d=>downloads=d);
+
+function update(){
+  $('at').textContent=time(+a.value);$('bt').textContent=time(+b.value);
+  const rate=+$('q').value.split(',')[1]+128000;
+  $('est').textContent=`Original: ${mb(file.size)}. Neu: höchstens etwa ${mb(rate*Math.max(0,b.value-a.value)/8)}.`;
+  $('done').hidden=true;
+}
+$('file').onchange=e=>{
+  if(!e.target.files[0])return;
+  file=e.target.files[0];
+  if(url)URL.revokeObjectURL(url);
+  subs=[];fx=[];list();fxList();
+  v.src=url=URL.createObjectURL(file);
+  $('edit').hidden=true;$('done').hidden=true;say('Video wird geladen …');
+};
+v.onloadedmetadata=()=>{a.max=b.max=v.duration;a.value=0;b.value=v.duration;$('edit').hidden=false;say('');update()};
+v.onerror=()=>say('Dieses Video lässt sich hier nicht öffnen. Versuche eine MP4-Aufnahme.');
+a.oninput=()=>{if(+a.value>b.value-1)a.value=Math.max(0,b.value-1);v.currentTime=a.value;update()};
+b.oninput=()=>{if(+b.value<+a.value+1)b.value=+a.value+1;v.currentTime=b.value;update()};
+$('q').onchange=update;
+
+function lock(on){busy=on;for(const id of ['file','a','b','q','go','auto','add','addfx','suggest'])$(id).disabled=on;$('pr').hidden=!on}
+$('go').onclick=async()=>{
+  if(!('VideoEncoder'in window))return say('Dieser Browser kann keine Videos umwandeln. Öffne die Seite in einem aktuellen Chrome.');
+  lock(true);$('subs').inert=$('fxs').inert=true;$('done').hidden=true;$('pr').value=0;v.pause();
+  say('Wird verkleinert. Lass die Seite offen und den Bildschirm an.');
+  let wake;try{wake=await navigator.wakeLock?.request('screen')}catch{}
+  try{
+    const M=await import('https://cdn.jsdelivr.net/npm/mediabunny@1.66.5/dist/bundles/mediabunny.min.mjs');
+    const [side,bitrate]=$('q').value.split(',').map(Number);
+    const input=new M.Input({source:new M.BlobSource(file),formats:M.ALL_FORMATS});
+    const output=new M.Output({format:new M.Mp4OutputFormat({fastStart:'in-memory'}),target:new M.BufferTarget()});
+    const short=Math.min(side,v.videoWidth,v.videoHeight);
+    const size=v.videoWidth<v.videoHeight?{width:short-short%2}:{height:short-short%2};
+    const c=await M.Conversion.init({input,output,
+      trim:{start:+a.value,end:+b.value},
+      video:{...size,bitrate,codec:'avc',forceTranscode:true,...((fx.length||subs.some(x=>x.text))&&{process:burner(+a.value)})},
+      audio:{codec:'aac',bitrate:128000}});
+    if(!c.isValid||c.discardedTracks.some(d=>d.track.type!=='subtitle'))
+      throw new Error('Dein Handy kann Bild oder Ton dieses Videos nicht umwandeln.');
+    c.onProgress=p=>$('pr').value=p;
+    await c.execute();
+    const name=file.name.replace(/\.[^.]+$/,'')+'-klein.mp4';
+    out=new File([output.target.buffer],name,{type:'video/mp4'});
+    say(`Fertig: ${mb(out.size)} statt ${mb(file.size)}.`);
+    $('share').hidden=!navigator.canShare?.({files:[out]});
+    $('done').hidden=false;
+  }catch(e){say('Das Verkleinern hat nicht geklappt. '+e.message)}
+  finally{lock(false);$('subs').inert=$('fxs').inert=false;wake?.release()}
+};
+$('share').onclick=async()=>{
+  try{await navigator.share({files:[out]})}
+  catch(e){if(e.name!=='AbortError')say('Teilen ist hier nicht möglich. Speichere das Video und lade es in Drive hoch.')}
+};
+$('save').onclick=async()=>{
+  try{
+    if(downloads)await downloads.save({filename:out.name,data:out});
+    else if(!window.claude){const l=document.createElement('a');l.href=URL.createObjectURL(out);l.download=out.name;l.click()}
+    else say('Speichern ist in dieser Ansicht nicht möglich.');
+  }catch(e){say('Nicht gespeichert: '+(e.message||e.code))}
+};
+</script></body></html>
