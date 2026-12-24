@@ -38,7 +38,7 @@ p{color:var(--soft)}[hidden]{display:none}
 <p id="hint" hidden>Zahlen: Start und Ende in Sekunden.</p>
 <div id="subs"></div>
 <div class="fx"><label for="kind">Einblendung</label>
-<select id="kind"><option value="chord">Akkorddiagramm</option><option value="title">Titel</option><option value="zoom">Zoom</option></select>
+<select id="kind"><option value="chord">Akkorddiagramm</option><option value="title">Titel</option><option value="tip">Wichtiger Hinweis</option><option value="zoom">Zoom</option></select>
 <select id="chord" aria-label="Akkord"></select>
 <input id="title" hidden placeholder="Übung 1: Von G nach C" aria-label="Titeltext">
 <select id="pos" hidden aria-label="Zoom-Bereich"><option value=".5,.5">Mitte</option><option value="0,.5">Links</option><option value="1,.5">Rechts</option><option value=".5,0">Oben</option><option value=".5,1">Unten</option></select>
@@ -62,15 +62,15 @@ const at=t=>subs.find(x=>t>=x.s&&t<x.e&&x.text)?.text||'';
 let fx=[];
 const CHORDS={C:'x32010',D:'xx0232',Dm:'xx0231',E:'022100',Em:'022000',F:'133211',G:'320003',A:'x02220',Am:'x02210',H7:'x21202'};
 for(const n in CHORDS)$('chord').add(new Option(n,n));
-$('kind').onchange=()=>{const k=$('kind').value;$('chord').hidden=k!=='chord';$('title').hidden=k!=='title';$('pos').hidden=k!=='zoom'};
+$('kind').onchange=()=>{const k=$('kind').value;$('chord').hidden=k!=='chord';$('title').hidden=k!=='title'&&k!=='tip';$('pos').hidden=k!=='zoom'};
 const active=(k,t)=>fx.find(x=>x.k===k&&t>=x.s&&t<x.e);
 const ease=(x,t)=>Math.max(0,Math.min(1,(t-x.s)/.4,(x.e-t)/.4));
-function box(g,text,y,f,w){
+function box(g,text,y,f,w,bg='#000b',fg='#fff'){
   const lines=[''];
   for(const word of text.split(/\s+/)){const i=lines.length-1,next=(lines[i]+' '+word).trim();
     if(lines[i]&&g.measureText(next).width>w*.86)lines.push(word);else lines[i]=next}
   lines.forEach((l,i)=>{const ly=y+i*f*1.35,tw=g.measureText(l).width;
-    g.fillStyle='#000b';g.fillRect(w/2-tw/2-f*.3,ly-f*.68,tw+f*.6,f*1.36);g.fillStyle='#fff';g.fillText(l,w/2,ly)});
+    g.fillStyle=bg;g.fillRect(w/2-tw/2-f*.3,ly-f*.68,tw+f*.6,f*1.36);g.fillStyle=fg;g.fillText(l,w/2,ly)});
 }
 function chordCard(g,name,w,h,alpha){
   const u=Math.min(w,h)*.045,cw=u*7,ch=u*8.6,x=w-cw-u,y=h*.16;
@@ -91,6 +91,9 @@ function paint(g,w,h,t){
   if(c)chordCard(g,c.v,w,h,ease(c,t));
   const f=Math.round(Math.min(w,h)*.055);g.font=`600 ${f}px system-ui,sans-serif`;
   if(ti){g.save();g.globalAlpha=ease(ti,t);box(g,ti.v,h*.07,f,w);g.restore()}
+  const tp=active('tip',t);
+  if(tp){const k=ease(tp,t),pop=.7+.3*k;g.save();g.globalAlpha=k;g.translate(w/2,h*.62);g.scale(pop,pop);g.translate(-w/2,0);
+    box(g,'❗ '+tp.v,0,f,w,'#ffd23f','#111');g.restore()}
   if(text)box(g,text,h*.8,f,w);
 }
 function zoom(t){const x=active('zoom',t);if(!x)return{z:1,px:.5,py:.5};const[px,py]=x.v.split(',').map(Number);return{z:1+.8*ease(x,t),px,py}}
@@ -107,7 +110,7 @@ function fxList(){
   fx.sort((x,y)=>x.s-y.s).forEach(x=>{
     const row=document.createElement('div');row.className='row';
     const name=document.createElement('span');name.className='t';
-    name.textContent={chord:'Akkord '+x.v,title:'Titel: '+x.v,zoom:'Zoom'}[x.k];row.append(name);
+    name.textContent={chord:'Akkord '+x.v,title:'Titel: '+x.v,tip:'Hinweis: '+x.v,zoom:'Zoom'}[x.k];row.append(name);
     for(const[k,label]of[['s','Start in Sekunden'],['e','Ende in Sekunden']]){
       const i=document.createElement('input');i.type='number';i.step='0.1';i.value=x[k];i.setAttribute('aria-label',label);
       i.oninput=()=>{x[k]=+i.value;$('done').hidden=true;show()};row.append(i)}
@@ -117,6 +120,7 @@ function fxList(){
   });
 }
 /*rules*/
+const saite=t=>t.replace(/(?<!(?:linken?|rechten?|anderen?|einen?) )(?<!\p{L})Seite(n?)(?!\p{L})/gu,'Saite$1');
 function suggest(subs){
   const out=[];
   for(const x of subs){
@@ -137,19 +141,23 @@ function suggest(subs){
     if(u)add('title','Übung'+(u[1]?' '+u[1]:''),u.index,3);
     const l=x.text.search(/greifhand|linken? hand|griffbrett/i),rr=x.text.search(/schlaghand|rechten? hand|anschlag/i);
     if(l>=0)add('zoom','1,.5',l,4);else if(rr>=0)add('zoom','.5,.5',rr,4);
+    const im=x.text.search(/wichtig|achte|aufpassen|pass(?:t)? (?:\p{L}+ )?auf|merk(?:t)? (?:dir|euch)|nicht vergessen|vergiss|denk(?:t)? dran|tipp|fehler|langsam|locker|sauber|genau so|immer|niemals|auf keinen fall/iu);
+    if(im>=0){const part=x.text.split(/(?<=[.!?])\s+/).find(q=>x.text.indexOf(q)+q.length>im)||x.text;
+      add('tip',part.length>70?part.slice(0,70).replace(/\s+\S*$/,'')+' …':part,im,4)}
   }
   return out;
 }
 /*end*/
 function autoFx(){
+  subs.forEach(x=>x.text=saite(x.text));list();
   const found=suggest(subs.filter(x=>x.text));
   fx=fx.filter(x=>!x.auto).concat(found);$('done').hidden=true;fxList();show();
   say(found.length?`${found.length} Einblendungen gesetzt. Bitte in der Vorschau prüfen.`:'Keine Stichwörter in den Untertiteln gefunden.');
 }
 $('suggest').onclick=()=>subs.some(x=>x.text)?autoFx():say('Dafür braucht es zuerst Untertitel.');
 $('addfx').onclick=()=>{
-  const k=$('kind').value,val=k==='chord'?$('chord').value:k==='title'?$('title').value.trim():$('pos').value;
-  if(!val)return say('Schreib zuerst den Titeltext.');
+  const k=$('kind').value,val=k==='chord'?$('chord').value:k==='title'||k==='tip'?$('title').value.trim():$('pos').value;
+  if(!val)return say('Schreib zuerst den Text.');
   v.pause();const s=Math.round(v.currentTime*10)/10;
   fx.push({k,v:val,s,e:Math.round((s+4)*10)/10});$('done').hidden=true;say('');fxList();show();
 };
