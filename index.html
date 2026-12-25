@@ -33,6 +33,7 @@ p{color:var(--soft)}[hidden]{display:none}
 <label for="q">Qualität</label>
 <select id="q"><option value="720,2000000">Gut (720p)</option><option value="1080,4000000">Sehr gut (1080p)</option><option value="480,900000">Klein (480p)</option></select>
 <p id="est"></p>
+<select id="model" aria-label="Spracherkennung" hidden><option value="base">Untertitel: Standard</option><option value="small">Untertitel: beste Qualität, langsam</option><option value="tiny">Untertitel: schnell, mehr Fehler</option></select>
 <button id="auto" class="alt" hidden>Untertitel automatisch erstellen</button>
 <button id="add" class="alt">Untertitel an dieser Stelle schreiben</button>
 <p id="hint" hidden>Zahlen: Start und Ende in Sekunden.</p>
@@ -65,24 +66,24 @@ for(const n in CHORDS)$('chord').add(new Option(n,n));
 $('kind').onchange=()=>{const k=$('kind').value;$('chord').hidden=k!=='chord';$('title').hidden=k!=='title'&&k!=='tip';$('pos').hidden=k!=='zoom'};
 const active=(k,t)=>fx.find(x=>x.k===k&&t>=x.s&&t<x.e);
 const ease=(x,t)=>Math.max(0,Math.min(1,(t-x.s)/.4,(x.e-t)/.4));
-function box(g,text,y,f,w,bg='#000b',fg='#fff'){
+function box(g,text,y,f,w,bg='rgba(16,24,28,.78)',fg='#fff'){
   const lines=[''];
   for(const word of text.split(/\s+/)){const i=lines.length-1,next=(lines[i]+' '+word).trim();
     if(lines[i]&&g.measureText(next).width>w*.86)lines.push(word);else lines[i]=next}
   lines.forEach((l,i)=>{const ly=y+i*f*1.35,tw=g.measureText(l).width;
-    g.fillStyle=bg;g.fillRect(w/2-tw/2-f*.3,ly-f*.68,tw+f*.6,f*1.36);g.fillStyle=fg;g.fillText(l,w/2,ly)});
+    g.fillStyle=bg;g.beginPath();g.roundRect(w/2-tw/2-f*.5,ly-f*.68,tw+f,f*1.36,f*.3);g.fill();g.fillStyle=fg;g.fillText(l,w/2,ly)});
 }
 function chordCard(g,name,w,h,alpha){
   const u=Math.min(w,h)*.045,cw=u*7,ch=u*8.6,x=w-cw-u,y=h*.16;
   g.save();g.globalAlpha=alpha;g.translate(x+(1-alpha)*u*3,y);
-  g.fillStyle='#fff';g.fillRect(0,0,cw,ch);g.fillStyle=g.strokeStyle='#111';g.lineWidth=u*.08;
+  g.fillStyle='rgba(16,24,28,.85)';g.beginPath();g.roundRect(0,0,cw,ch,u*.6);g.fill();g.fillStyle=g.strokeStyle='#f4f7f6';g.lineWidth=u*.08;
   g.font=`700 ${u*1.3}px system-ui`;g.fillText(name,cw/2,u);
   for(let i=0;i<6;i++){g.beginPath();g.moveTo(u+i*u,u*3);g.lineTo(u+i*u,u*7.8);g.stroke()}
   for(let j=0;j<5;j++){g.beginPath();g.moveTo(u,u*3+j*u*1.2);g.lineTo(u*6,u*3+j*u*1.2);g.stroke()}
   g.fillRect(u,u*2.85,u*5,u*.25);g.font=`${u*.8}px system-ui`;
   [...CHORDS[name]].forEach((c,i)=>{const sx=u+i*u;
     if(c==='x'||c==='0')g.fillText(c==='x'?'×':'○',sx,u*2.3);
-    else{g.beginPath();g.arc(sx,u*3+(c-.5)*u*1.2,u*.36,0,7);g.fill()}});
+    else{g.save();g.fillStyle='#6fcdb9';g.beginPath();g.arc(sx,u*3+(c-.5)*u*1.2,u*.4,0,7);g.fill();g.restore()}});
   g.restore();
 }
 function paint(g,w,h,t){
@@ -92,8 +93,8 @@ function paint(g,w,h,t){
   const f=Math.round(Math.min(w,h)*.055);g.font=`600 ${f}px system-ui,sans-serif`;
   if(ti){g.save();g.globalAlpha=ease(ti,t);box(g,ti.v,h*.07,f,w);g.restore()}
   const tp=active('tip',t);
-  if(tp){const k=ease(tp,t),pop=.7+.3*k;g.save();g.globalAlpha=k;g.translate(w/2,h*.62);g.scale(pop,pop);g.translate(-w/2,0);
-    box(g,'❗ '+tp.v,0,f,w,'#ffd23f','#111');g.restore()}
+  if(tp){const k=ease(tp,t);g.save();g.globalAlpha=k;g.translate(0,h*.62+(1-k)*f);
+    box(g,tp.v,0,f,w,'rgba(24,106,94,.92)');g.restore()}
   if(text)box(g,text,h*.8,f,w);
 }
 function zoom(t){const x=active('zoom',t);if(!x)return{z:1,px:.5,py:.5};const[px,py]=x.v.split(',').map(Number);return{z:1+.8*ease(x,t),px,py}}
@@ -175,14 +176,24 @@ function list(){
   });
 }
 $('add').onclick=()=>{v.pause();const s=Math.round(v.currentTime*10)/10;subs.push({s,e:Math.round((s+3)*10)/10,text:''});list()};
-$('auto').hidden=!!window.claude;
+$('auto').hidden=$('model').hidden=!!window.claude;
+let asr,asrName,asrMode;
 $('auto').onclick=async()=>{
   lock(true);$('pr').removeAttribute('value');say('Sprachmodell wird geladen. Beim ersten Mal dauert das.');
-  let ctx;
+  let ctx,timer;
   try{
     const {pipeline}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1');
-    const asr=await pipeline('automatic-speech-recognition','onnx-community/whisper-base',{dtype:'q8'});
-    say('Sprache wird erkannt …');
+    const name='onnx-community/whisper-'+$('model').value;
+    if(asrName!==name){
+      await asr?.dispose();asr=null;let mode='Grafikchip';
+      try{
+        if(!await navigator.gpu?.requestAdapter())throw 0;
+        asr=await pipeline('automatic-speech-recognition',name,{device:'webgpu',dtype:{encoder_model:'fp32',decoder_model_merged:'q4'}});
+      }catch{mode='Prozessor';asr=await pipeline('automatic-speech-recognition',name,{dtype:'q8'})}
+      asrName=name;asrMode=mode;
+    }
+    const t0=Date.now(),note=()=>say(`Sprache wird erkannt (${asrMode}), seit ${time((Date.now()-t0)/1000)} Minuten …`);
+    note();timer=setInterval(note,1000);
     ctx=new AudioContext({sampleRate:16000});
     const audio=await ctx.decodeAudioData(await file.arrayBuffer());
     const from=+a.value;
@@ -191,12 +202,13 @@ $('auto').onclick=async()=>{
     subs=res.chunks.map(c=>({s:+(from+c.timestamp[0]).toFixed(1),e:+(from+(c.timestamp[1]??c.timestamp[0]+3)).toFixed(1),text:c.text.trim()})).filter(x=>x.text);
     list();$('done').hidden=true;autoFx();say('Untertitel und Einblendungen sind gesetzt. Bitte prüfe beides.');
   }catch(e){say('Die Spracherkennung hat nicht geklappt. '+e.message)}
-  finally{ctx?.close();lock(false)}
+  finally{clearInterval(timer);ctx?.close();lock(false)}
 };
 function burner(start){
   let canvas,g;
   return sample=>{
     const w=sample.displayWidth,h=sample.displayHeight,t=sample.timestamp+start,{z,px,py}=zoom(t);
+    if(z===1&&!at(t)&&!['chord','title','tip'].some(k=>active(k,t)))return sample;
     if(!canvas){canvas=new OffscreenCanvas(w,h);g=canvas.getContext('2d')}
     sample.draw(g,0,0,w,h);
     if(z>1)g.drawImage(canvas,px*(w-w/z),py*(h-h/z),w/z,h/z,0,0,w,h);
@@ -229,7 +241,7 @@ a.oninput=()=>{if(+a.value>b.value-1)a.value=Math.max(0,b.value-1);v.currentTime
 b.oninput=()=>{if(+b.value<+a.value+1)b.value=+a.value+1;v.currentTime=b.value;update()};
 $('q').onchange=update;
 
-function lock(on){busy=on;for(const id of ['file','a','b','q','go','auto','add','addfx','suggest'])$(id).disabled=on;$('pr').hidden=!on}
+function lock(on){busy=on;for(const id of ['file','a','b','q','go','auto','add','addfx','suggest','model'])$(id).disabled=on;$('pr').hidden=!on}
 $('go').onclick=async()=>{
   if(!('VideoEncoder'in window))return say('Dieser Browser kann keine Videos umwandeln. Öffne die Seite in einem aktuellen Chrome.');
   lock(true);$('subs').inert=$('fxs').inert=true;$('done').hidden=true;$('pr').value=0;v.pause();
@@ -244,11 +256,12 @@ $('go').onclick=async()=>{
     const size=v.videoWidth<v.videoHeight?{width:short-short%2}:{height:short-short%2};
     const c=await M.Conversion.init({input,output,
       trim:{start:+a.value,end:+b.value},
-      video:{...size,bitrate,codec:'avc',forceTranscode:true,...((fx.length||subs.some(x=>x.text))&&{process:burner(+a.value)})},
+      video:{...size,bitrate,codec:'avc',forceTranscode:true,frameRate:30,...((fx.length||subs.some(x=>x.text))&&{process:burner(+a.value)})},
       audio:{codec:'aac',bitrate:128000}});
     if(!c.isValid||c.discardedTracks.some(d=>d.track.type!=='subtitle'))
       throw new Error('Dein Handy kann Bild oder Ton dieses Videos nicht umwandeln.');
-    c.onProgress=p=>$('pr').value=p;
+    const t0=Date.now();
+    c.onProgress=p=>{$('pr').value=p;if(p>.03){const rest=Math.ceil((Date.now()-t0)/p*(1-p)/1000);say(`${Math.round(p*100)} %, noch etwa ${time(rest)} Minuten. Seite offen lassen.`)}};
     await c.execute();
     const name=file.name.replace(/\.[^.]+$/,'')+'-klein.mp4';
     out=new File([output.target.buffer],name,{type:'video/mp4'});
