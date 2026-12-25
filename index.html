@@ -49,6 +49,8 @@ p{color:var(--soft)}[hidden]{display:none}
 <input id="title" hidden placeholder="Übung 1: Von G nach C" aria-label="Titeltext">
 <select id="pos" hidden aria-label="Zoom-Bereich"><option value=".5,.5">Mitte</option><option value="0,.5">Links</option><option value="1,.5">Rechts</option><option value=".5,0">Oben</option><option value=".5,1">Unten</option></select>
 <button id="addfx" class="alt">An dieser Stelle einfügen</button></div>
+<label for="style">Akkorde ohne „Dur“ oder „Moll“ zeigen als</label>
+<select id="style"><option value="auto">Automatisch (Powerchord, wenn du es sagst)</option><option value="power">Powerchords</option><option value="open">Offene Akkorde</option></select>
 <button id="suggest">Einblendungen automatisch setzen</button>
 <div id="fxs"></div>
 <button id="go">Video verkleinern</button>
@@ -65,8 +67,10 @@ const v=$('v'),a=$('a'),b=$('b'),say=t=>$('msg').textContent=t;
 let file,out,url,busy=false,subs=[];
 const at=t=>subs.find(x=>t>=x.s&&t<x.e&&x.text)?.text||'';
 let fx=[];
-const CHORDS={C:'x32010',D:'xx0232',Dm:'xx0231',E:'022100',Em:'022000',F:'133211',G:'320003',A:'x02220',Am:'x02210',H7:'x21202'};
-for(const n in CHORDS)$('chord').add(new Option(n,n));
+const CHORDS={C:'x32010',D:'xx0232',Dm:'xx0231',E:'022100',Em:'022000',F:'133211',G:'320003',A:'x02220',Am:'x02210',H7:'x21202',
+  E5:'022xxx',F5:'133xxx','F#5':'244xxx',G5:'355xxx','G#5':'466xxx',A5:'x022xx','A5 (5. Bund)':'577xxx',B5:'x133xx',H5:'x244xx',C5:'x355xx','C#5':'x466xx',D5:'x577xx','D5 (offen)':'xx023x','D#5':'x688xx','E5 (7. Bund)':'x799xx'};
+const isPower=n=>n[1]==='5'||n[2]==='5',chordLabel=n=>isPower(n)?'Powerchord '+n:n;
+for(const n in CHORDS)$('chord').add(new Option(chordLabel(n),n));
 $('kind').onchange=()=>{const k=$('kind').value;$('chord').hidden=k!=='chord';$('title').hidden=k!=='title'&&k!=='tip';$('pos').hidden=k!=='zoom'};
 const active=(k,t)=>fx.find(x=>x.k===k&&t>=x.s&&t<x.e);
 const ease=(x,t)=>Math.max(0,Math.min(1,(t-x.s)/.4,(x.e-t)/.4));
@@ -78,23 +82,27 @@ function box(g,text,y,f,w,bg='rgba(16,24,28,.78)',fg='#fff'){
   g.fillStyle=bg;g.beginPath();g.roundRect(w/2-tw/2-f*.5,y-f*.75,tw+f,f*(1.5+(lines.length-1)*1.35),f*.3);g.fill();
   g.fillStyle=fg;lines.forEach((l,i)=>g.fillText(l,w/2,y+i*f*1.35));
 }
-function chordCard(g,name,w,h,alpha){
-  const u=Math.min(w,h)*.045,cw=u*7,ch=u*8.6,x=w-cw-u,y=h*.16;
+// Platz 0 oder 1, damit sich zwei Akkorde nicht verdecken und keiner springt
+function chordSlots(){const m=new Map(),l=fx.filter(x=>x.k==='chord').sort((x,y)=>x.s-y.s);
+  l.forEach((x,i)=>{const taken=l.slice(0,i).filter(o=>o.e>x.s).map(o=>m.get(o));m.set(x,taken.includes(0)?1:0)});return m}
+function chordCard(g,name,w,h,alpha,slot=0){
+  const u=Math.min(w,h)*.045,cw=u*7,ch=u*8.6,x=w-cw-u-(h>w?0:slot*(cw+u*.6)),y=h*.16+(h>w?slot*(ch+u*.6):0);
   g.save();g.globalAlpha=alpha;g.translate(x+(1-alpha)*u*3,y);
   g.fillStyle='rgba(16,24,28,.85)';g.beginPath();g.roundRect(0,0,cw,ch,u*.6);g.fill();g.fillStyle=g.strokeStyle='#f4f7f6';g.lineWidth=u*.08;
-  g.font=`700 ${u*1.3}px system-ui`;g.fillText(name,cw/2,u);
+  const frets=[...CHORDS[name]].map(Number).filter(n=>n>0),base=Math.max(...frets)>4?Math.min(...frets):1;
+  g.font=`700 ${u*1.3}px system-ui`;g.fillText(name.split(' ')[0],cw/2,u);
   for(let i=0;i<6;i++){g.beginPath();g.moveTo(u+i*u,u*3);g.lineTo(u+i*u,u*7.8);g.stroke()}
   for(let j=0;j<5;j++){g.beginPath();g.moveTo(u,u*3+j*u*1.2);g.lineTo(u*6,u*3+j*u*1.2);g.stroke()}
-  g.fillRect(u,u*2.85,u*5,u*.25);g.font=`${u*.8}px system-ui`;
+  g.font=`${u*.8}px system-ui`;if(base===1)g.fillRect(u,u*2.85,u*5,u*.25);else g.fillText(base+'.',u*6.55,u*3.6);
   [...CHORDS[name]].forEach((c,i)=>{const sx=u+i*u;
     if(c==='x'||c==='0')g.fillText(c==='x'?'×':'○',sx,u*2.3);
-    else{g.save();g.fillStyle='#6fcdb9';g.beginPath();g.arc(sx,u*3+(c-.5)*u*1.2,u*.4,0,7);g.fill();g.restore()}});
+    else{g.save();g.fillStyle='#6fcdb9';g.beginPath();g.arc(sx,u*3+(c-base+.5)*u*1.2,u*.4,0,7);g.fill();g.restore()}});
   g.restore();
 }
 function paint(g,w,h,t){
   g.textAlign='center';g.textBaseline='middle';
-  const c=active('chord',t),ti=active('title',t),text=at(t);
-  if(c)chordCard(g,c.v,w,h,ease(c,t));
+  const cs=fx.filter(x=>x.k==='chord'&&t>=x.s&&t<x.e),ti=active('title',t),text=at(t);
+  if(cs.length){const sl=chordSlots();for(const c of cs)chordCard(g,c.v,w,h,ease(c,t),sl.get(c))}
   const f=Math.round(Math.min(w,h)*.055);g.font=`600 ${f}px system-ui,sans-serif`;
   if(ti){g.save();g.globalAlpha=ease(ti,t);box(g,ti.v,h*.07,f,w);g.restore()}
   const tp=active('tip',t);
@@ -118,7 +126,9 @@ function fxList(){
     const row=document.createElement('div');row.className='row';
     const name=document.createElement('span');name.className='t';
     row.append(playBtn(x));
-    name.textContent={chord:'Akkord '+x.v,title:'Titel: '+x.v,tip:'Hinweis: '+x.v,zoom:'Zoom'}[x.k];row.prepend(name);
+    name.textContent={chord:'Akkord',title:'Titel: '+x.v,tip:'Hinweis: '+x.v,zoom:'Zoom'}[x.k];row.prepend(name);
+    if(x.k==='chord'){const c=$('chord').cloneNode(true);c.removeAttribute('id');c.hidden=c.disabled=false;c.className='t';c.setAttribute('aria-label','Akkord ändern');c.value=x.v;
+      c.onchange=()=>{if(x.auto){blocked.push({k:x.k,v:x.v,s:x.s});x.auto=false}x.v=c.value;changed();show()};name.after(c)}
     for(const[k,label]of[['s','Start in Sekunden'],['e','Ende in Sekunden']]){
       const i=document.createElement('input');i.type='number';i.step='0.1';i.value=x[k];i.setAttribute('aria-label',label);
       i.oninput=()=>{x[k]=+i.value;if(x.auto){blocked.push({k:x.k,v:x.v,s:x.s});x.auto=false}changed();show()};row.append(i)}
@@ -129,21 +139,29 @@ function fxList(){
 }
 /*rules*/
 const saite=t=>t.replace(/(?<!(?:linken?|rechten?|anderen?|einen?) )(?<!\p{L})Seite(n?)(?!\p{L})/gu,'Saite$1');
-function suggest(subs){
-  const out=[];
+const POWER=/power[\s-]?(?:ch?ord|akk?ord)|quint-?akkord/i;
+const TONE={C:'C',CIS:'C#',DES:'C#',D:'D',DIS:'D#',ES:'D#',E:'E',F:'F',FIS:'F#',GES:'F#',G:'G',GIS:'G#',AS:'G#',A:'A',B:'B',H:'H'};
+function suggest(subs,mode='auto'){
+  const out=[],power=mode==='power'||mode==='auto'&&subs.some(x=>POWER.test(x.text));
   for(const x of subs){
     const add=(k,v,i,len)=>{
       const s=Math.round((x.s+(x.e-x.s)*i/x.text.length)*10)/10;
       const last=out.filter(o=>o.k===k).pop();
       if(last&&last.v===v&&s<last.e+2){last.e=s+len;return}
-      if(last&&last.e>s)last.e=s;
+      const cut=k==='chord'?out.filter(o=>o.k===k).at(-2):last; // zwei Akkorde dürfen zugleich stehen
+      if(cut&&cut.e>s)cut.e=s;
       out.push({k,v,s,e:s+len,auto:true});
     };
     const chord=(n,moll,i)=>{n=n.toUpperCase();const name=n==='H'&&!moll?'H7':n+(moll?'m':'');if(name in CHORDS&&(n!=='H'||!moll))add('chord',name,i,3)};
-    const re=/(?<![\p{L}\d])(?:([a-h])[\s-]?(dur|moll)(?!\p{L})|(?:akkord|griff|von|nach|zum|auf)\s+(?:(?:dem|den|einem|einen)\s+)?([A-H])(m|7)?(?![\p{L}\d-]))/giu;
+    const re=/(?<![\p{L}\d-])(?:([a-h]|[cdfg]is|es|as|des|ges)[\s-]?(dur|moll)(?!\p{L})|(?:(akkord|chord|griff|von|nach|zum|auf)\s+(?:(?:dem|den|einem|einen)\s+)?)?([A-H]|[CDFG]is|Es|As|Des|Ges)(m|7|5|\sfünf)?(?![\p{L}\d]|-(?!power)|\s+saite))/giu;
     for(const m of x.text.matchAll(re)){
-      if(m[1]){if(!(m[1].toUpperCase()==='H'&&m[2].toLowerCase()==='dur'))chord(m[1],m[2].toLowerCase()==='moll',m.index)}
-      else if(m[3]===m[3].toUpperCase())chord(m[3],m[4]==='m',m.index);
+      if(m[1]){if(!(m[1].toUpperCase()==='H'&&m[2].toLowerCase()==='dur'))chord(m[1],m[2].toLowerCase()==='moll',m.index);continue}
+      const n=m[4],five=/5|fünf/.test(m[5]||'');if(n[0]!==n[0].toUpperCase())continue;
+      if(five||power&&!m[5]){
+        // „Es“ und „As“ sind meist normale Wörter: nur nach „von“, „nach“ usw.
+        if(/^(es|as|des)$/i.test(n)&&!m[3]&&!five)continue;
+        const name=TONE[n.toUpperCase()]+'5';if(name in CHORDS)add('chord',name,m.index+m[0].indexOf(n),3)}
+      else if(m[3]&&n.length===1)chord(n,m[5]==='m',m.index);
     }
     const u=x.text.match(/übung\s*(\d+|eins|zwei|drei|vier)?(?!\p{L})/iu);
     if(u)add('title','Übung'+(u[1]?' '+u[1]:''),u.index,3);
@@ -158,13 +176,14 @@ function suggest(subs){
 /*end*/
 let blocked=[];
 function placeFx(){
-  const found=suggest(subs.filter(x=>x.text)).filter(n=>!blocked.some(o=>o.k===n.k&&o.v===n.v&&Math.abs(o.s-n.s)<5));
+  const found=suggest(subs.filter(x=>x.text),$('style').value).filter(n=>!blocked.some(o=>o.k===n.k&&o.v===n.v&&Math.abs(o.s-n.s)<5));
   fx=fx.filter(x=>!x.auto).concat(found);changed();fxList();show();return found.length;
 }
 function autoFx(){
   const n=placeFx();
   say(n?`${n} Einblendungen gesetzt. Bitte in der Vorschau prüfen.`:'Keine Stichwörter in den Untertiteln gefunden.');
 }
+$('style').onchange=()=>{if(subs.some(x=>x.text))placeFx();changed()};
 $('suggest').onclick=()=>subs.some(x=>x.text)?autoFx():say('Dafür braucht es zuerst Untertitel.');
 $('addfx').onclick=()=>{
   const k=$('kind').value,val=k==='chord'?$('chord').value:k==='title'||k==='tip'?$('title').value.trim():$('pos').value;
@@ -196,7 +215,7 @@ function list(){
   });
 }
 /*dict*/
-const FIXED=[[/(?<!\p{L})(?:Ge|Geh|G)[\s-]?(Dur|Moll)(?!\p{L})/giu,'G-$1'],[/(?<!\p{L})(?:Ce|Zeh|C)[\s-]?(Dur|Moll)(?!\p{L})/giu,'C-$1'],[/(?<!\p{L})(?:De|Deh|D)[\s-]?(Dur|Moll)(?!\p{L})/giu,'D-$1'],
+const FIXED=[[/(?<!\p{L})(?:Power|Pauer|Bauer)[\s-]?(?:ch?ord|kord|court|akk?ord)(e?[sn]?)(?!\p{L})/giu,(m,e)=>'Powerchord'+(e?'s':'')],[/(?<!\p{L})(?:Ge|Geh|G)[\s-]?(Dur|Moll)(?!\p{L})/giu,'G-$1'],[/(?<!\p{L})(?:Ce|Zeh|C)[\s-]?(Dur|Moll)(?!\p{L})/giu,'C-$1'],[/(?<!\p{L})(?:De|Deh|D)[\s-]?(Dur|Moll)(?!\p{L})/giu,'D-$1'],
   [/(?<!\p{L})(?:Eh|E)[\s-]?(Dur|Moll)(?!\p{L})/giu,'E-$1'],[/(?<!\p{L})(?:Ah|A)[\s-]?(Dur|Moll)(?!\p{L})/giu,'A-$1'],[/(?<!\p{L})(?:Ha|H)[\s-]?(Dur|Moll)(?!\p{L})/giu,'H-$1'],[/(?<!\p{L})(?:Eff|Ef|F)[\s-]?(Dur|Moll)(?!\p{L})/giu,'F-$1'],
   [/(?<!\p{L})(?:Bar+e+|Bar+é+)(?=[\s-]?(?:Griff|Akkord))/giu,'Barré']];
 const swap=(t,o,n)=>t.replace(new RegExp('(?<![\\p{L}\\d])'+o.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?![\\p{L}\\d])','gu'),()=>n);
@@ -230,7 +249,7 @@ let draftKey='',saver;
 function saveDraft(){
   clearTimeout(saver);if(!draftKey)return;
   const all=store.get('gh-drafts',{});
-  if(subs.length||fx.length)all[draftKey]={at:Date.now(),subs,fx,blocked,a:+a.value,b:+b.value};else delete all[draftKey];
+  if(subs.length||fx.length)all[draftKey]={style:$('style').value,at:Date.now(),subs,fx,blocked,a:+a.value,b:+b.value};else delete all[draftKey];
   for(const k of Object.keys(all).sort((x,y)=>all[y].at-all[x].at).slice(15))delete all[k];
   store.set('gh-drafts',all);
 }
@@ -402,14 +421,14 @@ $('file').onchange=e=>{
   if(!e.target.files[0])return;
   file=e.target.files[0];
   if(url)URL.revokeObjectURL(url);
-  saveDraft();draftKey='';subs=[];fx=[];blocked=[];list();fxList();
+  saveDraft();draftKey='';$('style').value='auto';subs=[];fx=[];blocked=[];list();fxList();
   v.src=url=URL.createObjectURL(file);
   $('edit').hidden=true;$('done').hidden=true;say('Video wird geladen …');
 };
 v.onloadedmetadata=()=>{a.max=b.max=v.duration;a.value=0;b.value=v.duration;
   document.querySelector('.wrap').style.setProperty('--ar',v.videoWidth/v.videoHeight);
   draftKey=file.size+'-'+v.duration.toFixed(1);const d=store.get('gh-drafts',{})[draftKey];
-  if(d){subs=d.subs;fx=d.fx;blocked=d.blocked||[];b.value=d.b;a.value=d.a;list();fxList()}
+  if(d){subs=d.subs;fx=d.fx;blocked=d.blocked||[];$('style').value=d.style||'auto';b.value=d.b;a.value=d.a;list();fxList()}
   $('fresh').hidden=!d;$('edit').hidden=false;update();say(d?'Dein Entwurf für dieses Video ist wieder da.':'')};
 dictList();
 for(const id of['q','model']){const x=store.get('gh-'+id);if(x&&[...$(id).options].some(o=>o.value===x))$(id).value=x;$(id).addEventListener('change',()=>store.set('gh-'+id,$(id).value))}
@@ -418,7 +437,7 @@ a.oninput=()=>{if(+a.value>b.value-1)a.value=Math.max(0,b.value-1);v.currentTime
 b.oninput=()=>{if(+b.value<+a.value+1)b.value=+a.value+1;v.currentTime=b.value;update();changed()};
 $('q').onchange=update;
 
-function lock(on){busy=on;for(const id of ['file','a','b','q','go','auto','add','addfx','suggest','model','fresh'])$(id).disabled=on;$('pr').hidden=!on}
+function lock(on){busy=on;for(const id of ['file','a','b','q','go','auto','add','addfx','suggest','model','fresh','style'])$(id).disabled=on;$('pr').hidden=!on}
 $('go').onclick=async()=>{
   if(!('VideoEncoder'in window))return say('Dieser Browser kann keine Videos umwandeln. Öffne die Seite in einem aktuellen Chrome.');
   lock(true);$('subs').inert=$('fxs').inert=true;$('done').hidden=true;$('pr').value=0;v.pause();
